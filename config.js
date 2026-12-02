@@ -9,5 +9,5 @@ window.APP_CONFIG = {
     
   }
 };
-window.APP_CONFIG.TEACHERS.calac = "https://gacalac.github.io/SIVideoLessons/teacher.html";
+window.APP_CONFIG.TEACHERS.calac = "https://script.google.com/macros/s/AKfycbypjKGtaKx5rHO_McorHKQ_Gu92Om77v3_WaqDJCdTKHmugmr0emOqASiKNElT959kX/exec";
 window.APP_CONFIG.DEFAULT_TEACHER = "calac";
