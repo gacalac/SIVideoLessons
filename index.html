@@ -20,6 +20,28 @@
 #stage:-webkit-full-screen { max-width: none; margin: 0; }
 #stage:fullscreen #vwrap { aspect-ratio: auto; flex: 1 1 0; min-height: 0; }
 #stage:-webkit-full-screen #vwrap { aspect-ratio: auto; flex: 1 1 0; min-height: 0; }
+
+/* Lock: covers the video (and its play button and progress bar) while a question or note is open. */
+#shield { position: absolute; inset: 0; z-index: 3; background: rgba(0, 0, 0, .45); color: #fff; display: flex; align-items: center; justify-content: center; text-align: center; padding: 1rem; font-weight: 600; }
+#shield[hidden] { display: none; }
+#sideHint { display: none; }
+
+/* Wide screens (MacBooks, landscape iPads): questions and notes sit to the right of the video.
+   Narrow screens (portrait iPad, phones) keep the layout above: questions below the video. */
+@media (min-width: 900px) and (orientation: landscape) {
+  main.narrow { max-width: 1280px; }
+  #stage { display: grid; grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: auto auto;
+           grid-template-areas: "video side" "bar side"; max-width: calc(62vh * 16 / 9 + 340px); }
+  #vwrap { grid-area: video; }
+  #bar { grid-area: bar; }
+  #overlay, #sideHint { grid-area: side; position: relative; background: var(--surface); border-top: 0; border-left: 3px solid var(--accent); max-height: none; padding: 0; overflow: hidden; }
+  #overlay .panel { position: absolute; inset: 0; overflow-y: auto; padding: .9rem 1.1rem; max-width: none; }
+  #overlay .panel img { max-height: 22vh; }
+  #sideHint { display: flex; align-items: center; justify-content: center; text-align: center; padding: 1rem; color: var(--muted); font-size: .9rem; border-left-color: var(--line); }
+  #overlay:not([hidden]) ~ #sideHint { display: none; }
+  #stage:fullscreen { grid-template-rows: minmax(0, 1fr) auto; }
+  #stage:-webkit-full-screen { grid-template-rows: minmax(0, 1fr) auto; }
+}
 </style>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
@@ -41,9 +63,10 @@
 
   <section id="app" hidden>
     <div id="stage">
-      <div id="vwrap"><div id="player"></div></div>
+      <div id="vwrap"><div id="player"></div><div id="shield" hidden>Answer the question to keep watching</div></div>
       <div id="bar"><button class="small" id="back10">&#8634; Back 10 seconds</button></div>
       <div id="overlay" hidden><div class="panel" id="panel"></div></div>
+      <div id="sideHint">Questions and notes appear here. The video pauses for each one.</div>
       <div id="fsGate" hidden><p><strong>This assignment is watched in full screen.</strong></p><p class="small">The video pauses if you leave full screen, and your teacher can see it.</p><button class="primary" id="fsBtn">Go full screen</button></div>
     </div>
     <div class="status" id="status"></div>
@@ -91,7 +114,9 @@ startSignIn($('gbtn'), async prof => {
       playerVars: { rel: 0, modestbranding: 1, fs: 0, disablekb: 1, playsinline: 1, start: Math.floor(furthest) },
       events: {
         onReady: () => { ready = true; setInterval(tick, 200); updateStatus(); },
-        onStateChange: e => { if (e.data === 0) finish(); },
+        // Dragging the progress bar to the very end makes YouTube report "ended" before the
+        // skip check can catch it. Only treat it as the real end if the student watched up to it.
+        onStateChange: e => { if (e.data === 0) { if (player.getDuration() - furthest > 3) noSkip(); else finish(); } },
         onPlaybackRateChange: () => clampSpeed(),
         onError: () => { $('status').innerHTML = '<span class="err">This video cannot be played here (the owner may have disabled embedding). Tell your teacher.</span>'; }
       }
@@ -127,11 +152,12 @@ function tick() {
       rates[rk] = (rates[rk] || 0) + dt;
     }
   }
-  if (!ready || current || submitted) return;
+  if (!ready || submitted) return;
+  if (current) { if (player.getPlayerState() === 1) player.pauseVideo(); return; }   // locked until the student responds
   if (requireFS && !fsDone && !inFS()) { if (player.getPlayerState() === 1) player.pauseVideo(); $('fsGate').hidden = false; return; }
   clampSpeed();
   const t = player.getCurrentTime(), st = player.getPlayerState(), dur = player.getDuration();
-  if (t > furthest + 1.5) { player.seekTo(furthest, true); return; }        // no skipping ahead
+  if (t > furthest + 1.5) { noSkip(); return; }        // no skipping ahead
   for (const c of A.cuts) {
     if (t >= c.start && t < c.end - 0.05) {
       furthest = Math.max(furthest, c.end);
@@ -144,6 +170,13 @@ function tick() {
   if (it) { player.pauseVideo(); show(it); }
 }
 
+let noSkipTimer = null;
+function noSkip() {
+  player.seekTo(furthest, true);
+  if (!preview) { $('status').textContent = 'You can rewind, but you cannot skip ahead. The video went back to where you left off.'; clearTimeout(noSkipTimer); noSkipTimer = setTimeout(updateStatus, 4000); }
+}
+function lock(on) { $('shield').hidden = !on; }
+
 function finish() {
   finished = true; player.pauseVideo();
   const pending = A.items.filter(i => !isDone(i));
@@ -153,7 +186,8 @@ function finish() {
 }
 
 function show(it) {
-  current = it;
+  current = it; lock(true);
+  if (player.getPlayerState() === 1) player.pauseVideo();
   const p = $('panel');
   const img = it.image ? '<img alt="" src="' + esc(it.image) + '">' : '';
   let h = '';
@@ -180,7 +214,7 @@ function show(it) {
     else answers[it.id] = $('txt').value.trim();
     save(false);
     fsSuppress = false;
-    $('overlay').hidden = true; current = null; updateStatus();
+    $('overlay').hidden = true; current = null; lock(false); updateStatus();
     if (finished) finish(); else player.playVideo();
   };
 }
@@ -194,7 +228,7 @@ function save(final) {
 const drafts = {};
 $('back10').onclick = () => {
   if (!ready || submitted) return;
-  if (current) { $('overlay').hidden = true; current = null; fsSuppress = false; }   // close an open question so the student can rewatch; it returns when the video reaches it again
+  if (current) { $('overlay').hidden = true; current = null; lock(false); fsSuppress = false; }   // close an open question so the student can rewatch; it returns when the video reaches it again
   if (finished) { finished = false; $('finish').hidden = true; }
   player.seekTo(Math.max(0, player.getCurrentTime() - 10), true);
   player.playVideo();
