@@ -157,13 +157,24 @@ async function loadList() {
     $('listBody').innerHTML = LIST.map(a => '<div class="card row spread"><div><strong>' + esc(a.title) + '</strong> ' +
       (a.published ? '<span class="tag">open</span>' : '<span class="tag">draft</span>') + (a.sections && a.sections.length ? ' <span class="tag">' + esc(a.sections.join(', ')) + '</span>' : '') +
       '<div class="small muted">Edited ' + esc(new Date(a.updated).toLocaleString()) + '</div></div><div class="row">' +
-      '<button onclick="editA(\'' + a.id + '\')">Edit</button><button onclick="gradeA(\'' + a.id + '\')">Grade</button>' +
+      '<button onclick="editA(\'' + a.id + '\')">Edit</button><button onclick="dupA(\'' + a.id + '\')">Duplicate</button><button onclick="gradeA(\'' + a.id + '\')">Grade</button>' +
       '<button onclick="copyLinkFor(\'' + a.id + '\')">Copy link</button><button class="danger" onclick="delA(\'' + a.id + '\')">Delete</button></div></div>').join('');
   } catch (e) { $('listBody').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
 const linkFor = id => location.href.replace(/teacher\.html.*$/, '').replace(/[#?].*$/, '') + 'index.html?a=' + id + (window.APP_CONFIG.TEACHERS ? '&t=' + encodeURIComponent(window.APP_CONFIG.TEACHER_KEY) : '');
 async function copyLinkFor(id) { await navigator.clipboard.writeText(linkFor(id)); alert('Link copied.'); }
 async function editA(id) { A = (await api('getAssignmentFull', { id })).assignment; showTab('build'); await initBuild(); }
+// Duplicate: saves a copy as a new draft (new link, no student responses), then opens it in Build.
+async function dupA(id) {
+  try {
+    const copy = (await api('getAssignmentFull', { id })).assignment;
+    copy.id = null; copy.title = (copy.title || 'Untitled') + ' (copy)'; copy.published = false;
+    copy.items = (copy.items || []).map(it => Object.assign({}, it, { id: uid() }));
+    const r = await api('saveAssignment', { assignment: copy });
+    copy.id = r.id; A = copy; showTab('build'); await initBuild();
+    flash($('saveMsg'), 'This is a copy, saved as a draft. Rename it, make your changes, then save.', 'ok');
+  } catch (e) { alert('Could not duplicate: ' + e.message); }
+}
 function gradeA(id) { gView = 'summary'; showTab('grade'); $('gSel').value = id; loadGrading(id); }
 async function delA(id) { if (confirm('Delete this assignment? Student responses stay in the Sheet.')) { await api('deleteAssignment', { id }); loadList(); } }
 $('newBtn').onclick = () => { newAssignment(); showTab('build'); };
