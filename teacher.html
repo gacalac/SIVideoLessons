@@ -87,10 +87,13 @@
 
     <!-- GRADE -->
     <div id="t-grade" hidden>
-      <div class="card row">
-        <label for="gSel" style="margin:0">Assignment</label>
-        <select id="gSel" style="max-width:340px"></select>
-        <button id="gReload">Refresh</button>
+      <div id="gHead">
+        <div class="card row">
+          <label for="gSel" style="margin:0">Assignment</label>
+          <select id="gSel" style="max-width:340px"></select>
+          <button id="gReload">Refresh</button>
+        </div>
+        <div id="gTabs"></div>
       </div>
       <div id="gBody"></div>
     </div>
@@ -122,6 +125,16 @@
   </section>
 </main>
 
+<style>
+/* Grading: the assignment picker, section and question buttons stay at the top while you scroll. */
+#gHead { position: sticky; top: 0; z-index: 10; background: var(--bg); padding-top: .6rem; margin-top: -.6rem; border-bottom: 1px solid var(--line); margin-bottom: .8rem; }
+#gHead .card { margin-bottom: .6rem; padding: .6rem 1rem; }
+#gTabs .row { margin-bottom: .6rem; }
+/* Grading: the chosen quick score is filled in so it is obvious which one is set. */
+.gcard button.small.picked { background: var(--good); border-color: var(--good); color: #fff; font-weight: 700; }
+.gsave { font-size: .8rem; color: var(--muted); }
+.gsave.bad { color: var(--bad); font-weight: 600; }
+</style>
 <script src="config.js"></script>
 <script src="shared.js"></script>
 <script>
@@ -404,7 +417,7 @@ function fillGradeSelect() {
 $('gSel').onchange = () => { gView = 'summary'; loadGrading($('gSel').value); };
 $('gReload').onclick = () => loadGrading($('gSel').value);
 async function loadGrading(id) {
-  $('gBody').innerHTML = '<p class="muted">Loading...</p>';
+  $('gBody').innerHTML = '<p class="muted">Loading...</p>'; $('gTabs').innerHTML = '';
   try { G = await api('getResponses', { id }); G.byEmail = {}; G.responses.forEach(r => G.byEmail[r.email] = r); renderGrade(); }
   catch (e) { $('gBody').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
@@ -421,9 +434,10 @@ function renderGrade() {
   const its = scorable(), secs = sections();
   if (gSection && !secs.includes(gSection)) gSection = '';
   const secH = secs.length ? '<label class="inline" style="margin-right:1rem">Section <select style="width:auto" onchange="gSection=this.value;renderGrade()"><option value="">All sections</option>' + secs.map(x => '<option' + (x === gSection ? ' selected' : '') + '>' + esc(x) + '</option>').join('') + '</select></label>' : '';
-  const tabsH = '<div class="row" style="margin-bottom:.8rem">' + secH + '<button ' + (gView === 'summary' ? 'class="primary"' : '') + ' onclick="gView=\'summary\';renderGrade()">Summary</button>' +
+  const tabsH = '<div class="row">' + secH + '<button ' + (gView === 'summary' ? 'class="primary"' : '') + ' onclick="gView=\'summary\';renderGrade()">Summary</button>' +
     its.map((it, i) => { const n = students().filter(s => needsGrade(s.email, it)).length; return '<button ' + (gView === it.id ? 'class="primary"' : '') + ' onclick="gView=\'' + it.id + '\';renderGrade()">Q' + (i + 1) + ' ' + (it.type === 'mc' ? '(MC)' : '(open)') + (n ? ' · ' + n + ' to grade' : '') + '</button>'; }).join('') + '</div>';
-  $('gBody').innerHTML = tabsH + (gView === 'summary' ? summaryHtml() : questionHtml(its.find(i => i.id === gView)));
+  $('gTabs').innerHTML = tabsH;
+  $('gBody').innerHTML = gView === 'summary' ? summaryHtml() : questionHtml(its.find(i => i.id === gView));
 }
 
 function awayInfo(r) {
@@ -468,6 +482,10 @@ function questionHtml(it) {
     '<div class="small muted">' + it.points + ' point' + (it.points == 1 ? '' : 's') + '</div>';
   if (it.type === 'mc') h += '<div class="small">' + it.options.map((o, j) => (it.correct.includes(j) ? '<span class="sel-ok">✔ ' : '<span>• ') + esc(o) + '</span>').join('<br>') + '</div>';
   else if (it.sample) h += '<div class="answer"><span class="small muted">Sample answer</span><br>' + escBr(it.sample) + '</div>';
+  const todo = students().filter(s => needsGrade(s.email, it)).length;
+  h += '<div class="row" style="margin-top:.7rem">' + (todo
+    ? '<button class="primary" onclick="fullCreditAll(\'' + it.id + '\')">Give full credit (' + it.points + ') to the ' + todo + ' ungraded answer' + (todo === 1 ? '' : 's') + '</button><span class="small muted">Answers you have already scored are not changed. You can still lower any score afterward.</span>'
+    : '<span class="small ok">Every submitted answer' + (gSection ? ' in this section' : '') + ' has a score.</span>') + '<span class="small" id="bulkMsg"></span></div>';
   h += '</div>';
   students().forEach(s => {
     const r = G.byEmail[s.email], a = r ? r.answers[it.id] : undefined, g = gr(s.email, it.id);
@@ -478,19 +496,52 @@ function questionHtml(it) {
     else h += '<div class="answer">' + escBr(a) + '</div>';
     const em = esc(s.email).replace(/'/g, '&#39;');
     h += '<div class="row" style="margin-top:.4rem">' +
-      [0, it.points / 2, it.points].filter((v, k, arr) => arr.indexOf(v) === k).map(v => '<button class="small" onclick="setGrade(\'' + em + '\',\'' + it.id + '\',' + v + ')">' + v + '</button>').join('') +
+      [0, it.points / 2, it.points].filter((v, k, arr) => arr.indexOf(v) === k).map(v => '<button class="small' + (graded && g.score === v ? ' picked' : '') + '" aria-pressed="' + (graded && g.score === v) + '" onclick="setGrade(\'' + em + '\',\'' + it.id + '\',' + v + ')">' + v + '</button>').join('') +
       '<input type="number" step="0.5" style="width:5.5rem" placeholder="score" value="' + (graded ? g.score : '') + '" onchange="setGrade(\'' + em + '\',\'' + it.id + '\',this.value)">' +
       '<input type="text" style="flex:1;min-width:12rem" placeholder="comment (optional)" value="' + esc(g ? g.comment : '') + '" onchange="setComment(\'' + em + '\',\'' + it.id + '\',this.value)">' +
-      (g && g.auto ? '<span class="tag">auto</span>' : '') + '</div></div>';
+      (g && g.auto ? '<span class="tag">auto</span>' : '') + saveTag(s.email, it.id) + '</div></div>';
   });
   return h;
 }
 
-async function setGrade(email, itemId, v) {
-  const score = v === '' ? null : Number(v), old = gr(email, itemId);
-  G.grades[email + '|' + itemId] = { score, comment: old ? old.comment : '', auto: false };
-  try { await api('saveGrade', { id: G.assignment.id, email, itemId, score: score === null ? '' : score, comment: old ? old.comment : '' }); } catch (e) { alert('Could not save: ' + e.message); }
+// Save state per student and question, shown next to the score: "Saving…", "Saved", or "Not saved".
+const saveState = {};
+function saveTag(email, itemId) {
+  const s = saveState[email + '|' + itemId];
+  if (s === 'saving') return '<span class="gsave">Saving…</span>';
+  if (s === 'saved') return '<span class="gsave">✓ Saved</span>';
+  if (s === 'error') return '<span class="gsave bad">Not saved. Try again.</span>';
+  return '';
+}
+// The score shows (and its button turns green) right away; the save to the Sheet happens behind it.
+// "prev" is the grade before this change (passed in by the full-credit button, which shows its scores first).
+async function setGrade(email, itemId, v, quiet, prev) {
+  const key = email + '|' + itemId;
+  const score = v === '' ? null : Number(v), old = arguments.length > 4 ? prev : gr(email, itemId);
+  G.grades[key] = { score, comment: old ? old.comment : '', auto: false };
+  saveState[key] = 'saving';
+  if (!quiet) renderGradeKeepScroll();
+  try {
+    await api('saveGrade', { id: G.assignment.id, email, itemId, score: score === null ? '' : score, comment: old ? old.comment : '' });
+    saveState[key] = 'saved';
+  } catch (e) { saveState[key] = 'error'; if (old) G.grades[key] = old; else delete G.grades[key]; }   // show what is really in the Sheet
+  if (!quiet) renderGradeKeepScroll();
+  return saveState[key] === 'saved';
+}
+// Full credit for every submitted, not-yet-scored answer to this question (in the chosen section).
+async function fullCreditAll(itemId) {
+  const it = G.assignment.items.find(i => i.id === itemId);
+  const list = students().filter(s => needsGrade(s.email, it));
+  if (!list.length || !confirm('Give ' + it.points + ' point' + (it.points == 1 ? '' : 's') + ' to ' + list.length + ' ungraded answer' + (list.length === 1 ? '' : 's') + '?')) return;
+  const before = {};
+  list.forEach(s => { const k = s.email + '|' + itemId, o = gr(s.email, itemId); before[k] = o; G.grades[k] = { score: Number(it.points), comment: o ? o.comment : '', auto: false }; saveState[k] = 'saving'; });
   renderGradeKeepScroll();
+  let done = 0, failed = 0;
+  const queue = list.slice();
+  const worker = async () => { while (queue.length) { const s = queue.shift(); (await setGrade(s.email, itemId, it.points, true, before[s.email + '|' + itemId])) ? done++ : failed++; if ($('bulkMsg')) $('bulkMsg').textContent = 'Saved ' + done + ' of ' + list.length + '…'; } };
+  await Promise.all([worker(), worker(), worker()]);   // three at a time keeps it quick without overloading the script
+  renderGradeKeepScroll();
+  if ($('bulkMsg')) { $('bulkMsg').textContent = failed ? failed + ' did not save. Those are marked "Not saved" and still count as ungraded; use the button again or score them by hand.' : 'All ' + done + ' saved.'; $('bulkMsg').className = 'small ' + (failed ? 'err' : 'ok'); }
 }
 async function setComment(email, itemId, text) {
   const old = gr(email, itemId) || { score: null, auto: false };
