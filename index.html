@@ -82,11 +82,14 @@
       <p>Your teacher has your answers. You can close this page.</p>
     </div>
   </section>
+  <p class="small muted" id="ver" style="text-align:center;opacity:.7"></p>
 </main>
 
 <script src="config.js"></script>
 <script src="shared.js"></script>
+<script src="version.js"></script>
 <script>
+if (window.APP_VERSION) $('ver').textContent = 'Video Lessons v' + window.APP_VERSION.current;   // tells you which version a student had
 const AID = new URLSearchParams(location.search).get('a');
 let rates = {}, requireFS = false, fsDone = false, fsSuppress = false;
 let watched = 0, aways = [], playable = 0, awayStart = null, awayVT = 0, pausedByLeave = false, lastTick = performance.now();
