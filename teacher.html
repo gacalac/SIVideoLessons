@@ -592,8 +592,8 @@ function exportCanvas(onlyNew) {
   p.head = head;
   const list = students().filter(s => isReady(s) && (!onlyNew || isNew(s)));
   if (!list.length) return alert(onlyNew ? 'Nothing new or changed since your last download.' : 'No students are ready yet (submitted and fully graded).');
-  const rows = [['Student', 'ID', 'SIS Login ID', head]];
-  list.forEach(s => { const v = scaled(s.email); rows.push([s.name, s.canvasId, s.email, v]); p.sent[s.email] = v; });
+  const rows = [['Student', 'ID', 'SIS User ID', 'SIS Login ID', 'Section', head]];   // same leading columns as a Canvas gradebook export, which Canvas requires
+  list.forEach(s => { const v = scaled(s.email); rows.push([s.name, s.canvasId, '', s.email, s.section || '', v]); p.sent[s.email] = v; });
   cvSave(p);
   const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
   download(G.assignment.title.replace(/[^\w]+/g, '_') + (onlyNew ? '_canvas_update_' : '_canvas_') + stamp + '.csv', csvText(rows));
