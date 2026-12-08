@@ -1,8 +1,11 @@
 // Version history for this copy of Video Lessons.
 // When you change the app: add a new entry at the TOP of "history" and change "current" to match.
 window.APP_VERSION = {
-  current: '1.4',
+  current: '1.4.1',
   history: [
+    { v: '1.4.1', date: '2026-12-08', items: [
+      'Fix: the Canvas CSV now has the Student, ID, SIS User ID, SIS Login ID and Section columns Canvas expects, so Grades > Import accepts it.'
+    ]},
     { v: '1.4', date: '2026-12-08', items: [
       'Grade: "Send to Canvas" converts each score to the Canvas point value (5, 10, or any number) — no spreadsheet step.',
       'Grade: "Download new or changed only" holds just late or regraded students since your last download.',
