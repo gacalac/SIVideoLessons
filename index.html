@@ -26,6 +26,18 @@
 #shield[hidden] { display: none; }
 #sideHint { display: none; }
 
+/* Instant feedback on multiple choice */
+#panel .opt.right { border-color: var(--good); background: var(--good-bg); }
+#panel .opt.wrong { border-color: var(--bad); background: var(--bad-bg); }
+#stage[hidden] { display: none !important; }   /* the side-by-side layout must not un-hide the video after submitting */
+.fb { border-radius: var(--radius); padding: .6rem .8rem; margin: .6rem 0; }
+.fb.right { background: var(--good-bg); color: var(--good); }
+.fb.wrong { background: var(--bad-bg); color: var(--bad); }
+.fb .why { color: var(--ink); font-weight: 400; margin: .4rem 0 0; }
+/* Score after submitting */
+#result table { margin-top: .6rem; }
+#result .big { font-size: 1.6rem; font-weight: 700; margin: .4rem 0; }
+
 /* Wide screens (MacBooks, landscape iPads): questions and notes sit to the right of the video.
    Narrow screens (portrait iPad, phones) keep the layout above: questions below the video. */
 @media (min-width: 900px) and (orientation: landscape) {
@@ -79,7 +91,8 @@
     </div>
     <div class="card" id="done" hidden>
       <h2>Submitted</h2>
-      <p>Your teacher has your answers. You can close this page.</p>
+      <p>Your teacher has your answers.</p>
+      <div id="result"></div>
     </div>
   </section>
   <p class="small muted" id="ver" style="text-align:center;opacity:.7"></p>
@@ -110,7 +123,7 @@ startSignIn($('gbtn'), async prof => {
     $('signin').hidden = true; $('app').hidden = false;
     if (requireFS && !submitted) $('fsGate').hidden = false;
     if (preview) $('status').textContent = 'Teacher preview: nothing you do here is saved.';
-    if (submitted) { $('stage').hidden = true; $('done').hidden = false; return; }
+    if (submitted) { $('stage').hidden = true; $('done').hidden = false; showResult(d.result); return; }
     await loadYT();
     player = new YT.Player('player', {
       videoId: A.videoId,
@@ -199,7 +212,8 @@ function show(it) {
   } else if (it.type === 'mc') {
     h = '<h3>' + (it.multi ? 'Select all that apply' : 'Choose one') + '</h3><p>' + escBr(it.prompt) + '</p>' + img +
       it.options.map((o, i) => '<label class="opt"><input type="' + (it.multi ? 'checkbox' : 'radio') + '" name="o" value="' + i + '"><span>' + esc(o) + '</span></label>').join('') +
-      '<p><button class="primary" id="go" disabled>Submit answer</button></p>';
+      (it.feedback ? '<p class="small muted" style="margin:.4rem 0 0">You will see right away if you are right. Your first answer counts.</p>' : '') +
+      '<div id="fbBox"></div><p><button class="primary" id="go" disabled>' + (it.feedback ? 'Check answer' : 'Submit answer') + '</button></p>';
   } else {
     h = '<h3>Question</h3><p>' + escBr(it.prompt) + '</p>' + img +
       '<textarea id="txt" rows="5" placeholder="Type your answer"></textarea><p><button class="primary" id="go" disabled>Submit answer</button></p>';
@@ -211,15 +225,54 @@ function show(it) {
   const go = $('go');
   if (it.type === 'mc') p.addEventListener('change', () => { go.disabled = !p.querySelector('input:checked'); });
   if (it.type === 'open') { $('txt').value = drafts[it.id] || ''; go.disabled = !$('txt').value.trim(); $('txt').addEventListener('input', e => { drafts[it.id] = e.target.value; go.disabled = !e.target.value.trim(); }); }
-  go.onclick = () => {
+  let checked = false;
+  go.onclick = async () => {
+    // Instant feedback: first click checks the answer with the teacher's script, second click continues.
+    if (it.type === 'mc' && it.feedback && !checked) {
+      const sel = [...p.querySelectorAll('input:checked')].map(i => Number(i.value));
+      go.disabled = true; go.textContent = 'Checking...'; $('fbBox').innerHTML = '';
+      try {
+        const r = await api('checkAnswer', { id: AID, itemId: it.id, answer: sel });
+        checked = true; answers[it.id] = r.answer;
+        p.querySelectorAll('.opt').forEach((lab, j) => {
+          const inp = lab.querySelector('input'); inp.checked = r.answer.includes(j); inp.disabled = true;
+          if (r.correctOptions.includes(j)) lab.classList.add('right');
+          else if (r.answer.includes(j)) lab.classList.add('wrong');
+        });
+        $('fbBox').innerHTML = '<div class="fb ' + (r.correct ? 'right' : 'wrong') + '"><strong>' +
+          (r.correct ? '✓ Correct!' : '✗ Not quite. The correct answer' + (r.correctOptions.length > 1 ? 's are' : ' is') + ' shown in green.') + '</strong>' +
+          (r.explain ? '<p class="why">' + escBr(r.explain) + '</p>' : '') + '</div>';
+        go.textContent = 'Continue'; go.disabled = false;
+      } catch (e) {
+        $('fbBox').innerHTML = '<p class="err">' + esc(e.message) + '</p>';
+        go.textContent = 'Check answer'; go.disabled = false;
+      }
+      return;
+    }
     if (it.type === 'note') answers[it.id] = true;
-    else if (it.type === 'mc') answers[it.id] = [...p.querySelectorAll('input:checked')].map(i => Number(i.value));
+    else if (it.type === 'mc') { if (!checked) answers[it.id] = [...p.querySelectorAll('input:checked')].map(i => Number(i.value)); }
     else answers[it.id] = $('txt').value.trim();
     save(false);
     fsSuppress = false;
     $('overlay').hidden = true; current = null; lock(false); updateStatus();
     if (finished) finish(); else player.playVideo();
   };
+}
+
+// Score shown after submitting. Written answers count once the teacher scores them.
+function showResult(res) {
+  const box = $('result');
+  if (preview) { box.innerHTML = '<p class="small muted">Teacher preview: students see their score here after submitting.</p>'; return; }
+  if (!res) { box.innerHTML = '<p>You can close this page.</p>'; return; }
+  const n = x => Math.round(x * 100) / 100;
+  let h = '<p class="big">' + n(res.earned) + ' / ' + n(res.pending ? res.graded : res.total) + '</p>';
+  h += res.pending
+    ? '<p>That is your score on the questions scored so far. ' + n(res.pending) + ' more point' + (res.pending === 1 ? ' is' : 's are') + ' on written answers your teacher has not scored yet. Open this link again later to see your full score.</p>'
+    : '<p>All questions are scored. This is your final score.</p>';
+  h += '<table><tr><th>Question</th><th class="num">Points</th></tr>' + res.items.map((x, i) =>
+    '<tr><td>Q' + (i + 1) + ' <span class="small muted">' + (x.type === 'mc' ? 'multiple choice' : 'written') + '</span></td><td class="num">' +
+    (x.score === null ? '<span class="muted">not scored yet</span>' : n(x.score) + ' / ' + n(x.points)) + '</td></tr>').join('') + '</table>';
+  box.innerHTML = h;
 }
 
 function save(final) {
@@ -279,7 +332,7 @@ window.addEventListener('focus', back);
 
 $('submitBtn').onclick = async () => {
   $('submitBtn').disabled = true; $('submitBtn').textContent = 'Submitting... this can take a few seconds'; $('finishMsg').textContent = '';
-  try { await save(true); submitted = true; $('finish').hidden = true; $('stage').hidden = true; $('done').hidden = false; $('status').textContent = ''; }
+  try { const r = await save(true); submitted = true; showResult(r && r.result); $('finish').hidden = true; $('stage').hidden = true; $('done').hidden = false; $('status').textContent = ''; }
   catch (e) { $('finishMsg').textContent = e.message; $('submitBtn').disabled = false; $('submitBtn').textContent = 'Submit assignment'; }
 };
 </script>

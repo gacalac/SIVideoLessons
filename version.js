@@ -1,8 +1,15 @@
 // Version history for this copy of Video Lessons.
 // When you change the app: add a new entry at the TOP of "history" and change "current" to match.
 window.APP_VERSION = {
-  current: '1.4.1',
+  current: '1.5',
   history: [
+    { v: '1.5', date: '2026-12-10', items: [
+      'Build: "Instant feedback" option on each multiple-choice question, with an optional explanation. Students see right away if they were right; their first answer counts.',
+      'Build: "Students see their score when they submit" setting (on by default).',
+      'Student: after submitting, students see their score and points for each question. Written answers show as not scored until you score them, and the full score appears when they open the link again.',
+      'Fix: the video area now hides after a student submits (wide screens).',
+      'Script (Code.gs) update required: checks feedback answers and returns scores. Correct answers are still never sent to students ahead of time.'
+    ]},
     { v: '1.4.1', date: '2026-12-08', items: [
       'Fix: the Canvas CSV now has the Student, ID, SIS User ID, SIS Login ID and Section columns Canvas expects, so Grades > Import accepts it.'
     ]},

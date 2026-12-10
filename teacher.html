@@ -81,6 +81,7 @@
                 <option value="2">2x (no limit)</option>
               </select></label></div>
             <div style="margin-top:.5rem"><label class="inline"><input type="checkbox" id="fs"> Require full screen (iPad and computers; skipped on phones)</label></div>
+            <div style="margin-top:.5rem"><label class="inline"><input type="checkbox" id="showScore"> Students see their score when they submit (written answers count once you score them)</label></div>
             <div style="margin-top:.6rem" id="secBox"></div>
             <p class="small" id="saveMsg"></p>
             <div id="linkBox" class="small" hidden>Student link: <input type="text" id="linkIn" readonly onclick="this.select()"> <button class="small" onclick="copyLink()">Copy</button></div>
@@ -212,9 +213,9 @@ async function delA(id) { if (confirm('Delete this assignment? Student responses
 $('newBtn').onclick = () => { newAssignment(); showTab('build'); };
 
 // ---------- build ----------
-function newAssignment() { A = { id: null, title: 'Untitled assignment', videoId: '', cuts: [], items: [], published: false, maxSpeed: 2, fullscreen: false, sections: [] }; initBuild(); }
+function newAssignment() { A = { id: null, title: 'Untitled assignment', videoId: '', cuts: [], items: [], published: false, maxSpeed: 2, fullscreen: false, showScore: true, sections: [] }; initBuild(); }
 async function initBuild() {
-  $('title').value = A.title; $('pub').checked = !!A.published; $('maxSpeed').value = String(A.maxSpeed || 2); $('fs').checked = !!A.fullscreen; $('vurl').value = A.videoId ? 'https://youtu.be/' + A.videoId : '';
+  $('title').value = A.title; $('pub').checked = !!A.published; $('maxSpeed').value = String(A.maxSpeed || 2); $('fs').checked = !!A.fullscreen; $('showScore').checked = A.showScore !== false; $('vurl').value = A.videoId ? 'https://youtu.be/' + A.videoId : '';
   $('linkBox').hidden = !A.id; if (A.id) $('linkIn').value = linkFor(A.id);
   $('saveMsg').textContent = ''; cutFrom = null; $('cutMsg').textContent = '';
   A.sections = A.sections || [];
@@ -237,6 +238,7 @@ $('title').oninput = e => A.title = e.target.value;
 $('pub').onchange = e => A.published = e.target.checked;
 $('maxSpeed').onchange = e => A.maxSpeed = Number(e.target.value);
 $('fs').onchange = e => A.fullscreen = e.target.checked;
+$('showScore').onchange = e => A.showScore = e.target.checked;
 setInterval(() => { if (yt && yt.getCurrentTime && tab === 'build') $('now').textContent = fmt(yt.getCurrentTime()); }, 300);
 const nowT = () => (yt && yt.getCurrentTime) ? Math.floor(yt.getCurrentTime()) : 0;
 
@@ -270,7 +272,7 @@ function renderEditor() {
 function setCut(i, k, v) { const t = parseTime(v); if (!isNaN(t)) A.cuts[i][k] = t; renderEditor(); }
 function itemHtml(it, i) {
   const label = { mc: 'Multiple choice', open: 'Open-ended', note: 'Note' }[it.type];
-  let h = '<div class="card item ' + it.type + '"><div class="row spread"><div class="row"><span class="tag">' + label + '</span>at <input type="text" style="width:5.5rem" value="' + fmt(it.time) + '" onchange="setTime(' + i + ',this.value)"><button class="small" onclick="yt.seekTo(' + it.time + ',true)">Go to</button></div><button class="danger small" onclick="delItem(' + i + ')">Delete</button></div>';
+  let h = '<div class="card item ' + it.type + '"><div class="row spread"><div class="row"><span class="tag">' + label + '</span>' + (it.type === 'mc' && it.feedback ? '<span class="tag">instant feedback</span>' : '') + 'at <input type="text" style="width:5.5rem" value="' + fmt(it.time) + '" onchange="setTime(' + i + ',this.value)"><button class="small" onclick="yt.seekTo(' + it.time + ',true)">Go to</button></div><button class="danger small" onclick="delItem(' + i + ')">Delete</button></div>';
   h += '<label>' + (it.type === 'note' ? 'Note text' : 'Question') + '</label><textarea oninput="A.items[' + i + '].prompt=this.value">' + esc(it.prompt) + '</textarea>';
   h += '<label>Image (optional)</label>';
   if (it.image) h += '<img class="thumb" alt="" src="' + esc(it.image) + '"><button class="small" onclick="A.items[' + i + '].image=\'\';renderEditor()">Remove image</button>';
@@ -280,6 +282,8 @@ function itemHtml(it, i) {
     h += '<p class="small muted" style="margin:.3rem 0">Tick the correct answer' + (it.multi ? 's' : '') + '.</p>';
     h += it.options.map((o, j) => '<div class="optrow"><input type="' + (it.multi ? 'checkbox' : 'radio') + '" name="c' + i + '" ' + (it.correct.includes(j) ? 'checked' : '') + ' onchange="setCorrect(' + i + ',' + j + ',this.checked)"><input type="text" value="' + esc(o) + '" oninput="A.items[' + i + '].options[' + j + ']=this.value"><button class="small danger" onclick="delOpt(' + i + ',' + j + ')">x</button></div>').join('');
     h += '<button class="small" onclick="A.items[' + i + '].options.push(\'\');renderEditor()">Add option</button>';
+    h += '<div style="margin-top:.7rem"><label class="inline"><input type="checkbox" ' + (it.feedback ? 'checked' : '') + ' onchange="A.items[' + i + '].feedback=this.checked;renderEditor()"> Instant feedback: show the student right away whether they were right (their first answer counts)</label></div>';
+    if (it.feedback) h += '<label>Explanation shown with the feedback (optional)</label><textarea placeholder="For example: Friction acts opposite the direction of sliding, so..." oninput="A.items[' + i + '].explain=this.value">' + esc(it.explain || '') + '</textarea>';
   }
   if (it.type === 'open') h += '<label>Sample answer (only you see this)</label><textarea oninput="A.items[' + i + '].sample=this.value"></textarea>'.replace('></textarea>', '>' + esc(it.sample) + '</textarea>');
   if (it.type !== 'note') h += '<label>Points</label><input type="number" min="0" step="0.5" style="width:6rem" value="' + it.points + '" oninput="A.items[' + i + '].points=Number(this.value)">';

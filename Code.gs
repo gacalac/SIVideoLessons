@@ -6,8 +6,8 @@
 
 // ---- SETTINGS: edit these three ----------------------------------------
 const CLIENT_ID = '727203278087-9p1ohsnmiplc3b8m4t28m45bcmko51li.apps.googleusercontent.com';
-const TEACHER_EMAIL = 'moliva@siprep.org';
-const ALLOWED_DOMAINS = ['siprep.org', 'gmail.com']; // e.g. ['siprep.org']. Empty = any Google account, but the roster is still required.
+const TEACHER_EMAIL = 'acalac@siprep.org';
+const ALLOWED_DOMAINS = ['siprep.org']; // e.g. ['siprep.org']. Empty = any Google account, but the roster is still required.
 // ------------------------------------------------------------------------
 
 const AH = ['id', 'title', 'updated', 'published', 'json (chunks, do not edit)'];
@@ -65,6 +65,7 @@ function route_(req, user) {
     case 'getAssignment': return studentGet_(req, user, isTeacher);
     case 'saveProgress': return studentSave_(req, user, isTeacher, false);
     case 'submit': return studentSave_(req, user, isTeacher, true);
+    case 'checkAnswer': return checkAnswer_(req, user, isTeacher);
   }
   if (!isTeacher) throw new Error('This action is for the teacher account only.');
   switch (req.action) {
@@ -156,7 +157,7 @@ function saveAssignment_(a) {
 }
 function stripKeys_(a) {
   const c = JSON.parse(JSON.stringify(a));
-  c.items.forEach(it => { delete it.correct; delete it.sample; });
+  c.items.forEach(it => { delete it.correct; delete it.sample; delete it.explain; });
   return c;
 }
 
@@ -191,6 +192,7 @@ function studentGet_(req, user, isTeacher) {
   const mine = v.slice(1).find(r => r[0] === req.id && r[1] === user.email);
   const out = { assignment: stripKeys_(JSON.parse(a.json)) };
   if (mine) out.response = { answers: JSON.parse(mine[3] || '{}'), submitted: isTrue_(mine[4]), maxTime: Number(mine[6]) || 0, watch: JSON.parse(mine[7] || '{}') };
+  if (mine && isTrue_(mine[4])) out.result = studentResult_(JSON.parse(a.json), user.email);
   return out;
 }
 
@@ -230,6 +232,9 @@ function studentSave_(req, user, isTeacher, final) {
     for (let r = 1; r < v.length; r++) if (v[r][0] === req.id && v[r][1] === user.email) { row = r + 1; break; }
     if (row && isTrue_(v[row - 1][4])) throw new Error('You already submitted this assignment.');
     const answers = sanitize_(req.answers, a);
+    // Instant-feedback questions: the first answer the student checked is the one that counts.
+    const prev = row ? JSON.parse(v[row - 1][3] || '{}') : {};
+    a.items.forEach(it => { if (it.type === 'mc' && it.feedback && prev[it.id] !== undefined) answers[it.id] = prev[it.id]; });
     const vals = [req.id, user.email, safe_(me.name), JSON.stringify(answers), !!final, new Date().toISOString(), Number(req.maxTime) || 0, JSON.stringify(sanitizeWatch_(req.watch))];
     if (!row) row = sh.getLastRow() + 1;
     if (!sh.getRange(1, 8).getValue()) sh.getRange(1, 8).setValue('watch_json');
@@ -242,9 +247,63 @@ function studentSave_(req, user, isTeacher, final) {
         grades.push({ itemId: it.id, score: sel === key && key !== '' ? Number(it.points) || 0 : 0, auto: true });
       });
       if (grades.length) writeGrades_(req.id, user.email, grades);
+      return { saved: true, result: studentResult_(a, user.email) };
     }
     return { saved: true };
   });
+}
+
+// ---------- instant feedback ----------
+// Checks one multiple-choice answer, if the teacher turned on feedback for that question.
+// The student's first checked answer is saved and locked, so they cannot try again for a better score.
+function checkAnswer_(req, user, isTeacher) {
+  const found = mustFind_(req.id), a = JSON.parse(found.json);
+  const it = (a.items || []).find(i => i.id === req.itemId && i.type === 'mc');
+  if (!it || !it.feedback) throw new Error('Feedback is not turned on for this question.');
+  const clean = x => [].concat(x || []).map(Number).filter(n => isFinite(n) && n >= 0 && n < it.options.length);
+  const key = (it.correct || []).slice().sort().join(',');
+  const result = sel => ({ correct: key !== '' && sel.slice().sort().join(',') === key, answer: sel, correctOptions: it.correct || [], explain: it.explain || '' });
+  const sel = clean(req.answer);
+  if (!sel.length) throw new Error('Choose an answer first.');
+  if (previewOnly_(isTeacher, user)) return result(sel);
+  const me = readRoster_().find(s => s.email === user.email);
+  if (!me) throw new Error('Your email is not on the class roster.');
+  if (!inSections_(me.section, a.sections)) throw new Error('This assignment is not assigned to your section.');
+  if (!found.published) throw new Error('This assignment is not open yet.');
+  return withLock_(() => {
+    const sh = sheet_('Responses', ReH);
+    const v = sh.getDataRange().getValues();
+    let row = 0;
+    for (let r = 1; r < v.length; r++) if (v[r][0] === req.id && v[r][1] === user.email) { row = r + 1; break; }
+    if (row && isTrue_(v[row - 1][4])) throw new Error('You already submitted this assignment.');
+    const answers = row ? JSON.parse(v[row - 1][3] || '{}') : {};
+    if (answers[it.id] !== undefined) return result(clean(answers[it.id]));   // already answered: the first answer stands
+    answers[it.id] = sel;
+    if (row) { sh.getRange(row, 4).setValue(JSON.stringify(answers)); sh.getRange(row, 6).setValue(new Date().toISOString()); }
+    else sh.appendRow([req.id, user.email, safe_(me.name), JSON.stringify(answers), false, new Date().toISOString(), 0, '{}']);
+    return result(sel);
+  });
+}
+
+// ---------- student score ----------
+// What a student sees after submitting: points for each question. Written answers show as waiting until the teacher scores them.
+function studentResult_(a, email) {
+  if (a.showScore === false) return null;
+  const g = {};
+  sheet_('Grades', GH).getDataRange().getValues().slice(1)
+    .filter(r => r[0] === a.id && String(r[1]).toLowerCase() === email)
+    .forEach(r => { g[r[2]] = r[3] === '' ? null : Number(r[3]); });
+  const items = (a.items || []).filter(it => it.type !== 'note').map(it => ({
+    type: it.type, points: Number(it.points) || 0, score: g[it.id] === undefined ? null : g[it.id]
+  }));
+  const sum = f => items.reduce((t, x) => t + f(x), 0);
+  return {
+    items: items,
+    earned: sum(x => x.score === null ? 0 : x.score),
+    graded: sum(x => x.score === null ? 0 : x.points),
+    pending: sum(x => x.score === null ? x.points : 0),
+    total: sum(x => x.points)
+  };
 }
 
 // ---------- grades ----------
